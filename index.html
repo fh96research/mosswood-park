@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mosswood Park</title>
+<meta name="description" content="Build a zoo, give every animal its own world, and maybe leave a gate open.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta property="og:title" content="Mosswood Park"><meta property="og:description" content="Build a zoo, give every animal its own world, and maybe leave a gate open."><meta property="og:image" content="https://fh96research.github.io/mosswood-park/park.jpg">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><link rel="manifest" href="manifest.json">
+<style>
+@font-face{font-family:Bricolage;src:url(title.woff2);font-display:swap}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#fff;color:#17352b;touch-action:none;user-select:none;-webkit-user-select:none;font:17px/1.4 system-ui,sans-serif}
+#canvas{display:block;outline:0}
+#start{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:20px;padding:24px max(6vw,24px);background:linear-gradient(90deg,#fff 0,#ffffffd9 34%,#fff0 70%),url(park.jpg) center/cover}
+h1{font:800 clamp(44px,8vw,84px)/.94 Bricolage,system-ui,sans-serif;letter-spacing:-.02em;margin:0}
+#load{width:min(320px,70vw)}#load p{margin:0 0 10px}
+progress{appearance:none;width:100%;height:10px;border:0;border-radius:5px;overflow:hidden;background:#dfe6e2;display:block}progress::-webkit-progress-bar{background:#dfe6e2}progress::-webkit-progress-value{background:#1f8a5b}progress::-moz-progress-bar{background:#1f8a5b}
+button{font:700 22px/1 system-ui,sans-serif;color:#fff;background:#1f8a5b;border:0;border-radius:20px;height:66px;padding:0 44px;cursor:pointer;box-shadow:0 4px 14px #04210f33}button:focus-visible{outline:3px solid #17352b;outline-offset:3px}
+#turn{position:fixed;inset:0;z-index:3;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#fff;text-align:center;padding:30px;font-size:20px}
+[hidden]{display:none!important}
+@media(orientation:portrait) and (pointer:coarse){#turn{display:flex}}
+</style></head><body>
+<canvas id="canvas">This game needs a current browser.</canvas>
+<div id="start"><h1>Mosswood<br>Park</h1><div id="load"><p id="say" role="status">Opening the gates</p><progress id="bar" max="1" value="0"></progress></div><button id="play" hidden>Tap to start</button></div>
+<div id="turn"><svg width="70" height="70" viewBox="0 0 64 64" fill="none" stroke="#1f8a5b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="22" width="48" height="26" rx="5"/><path d="M24 12a22 22 0 0 1 18 0M42 12l-1-6M42 12l-6 1"/></svg>Turn your phone sideways to play.</div>
+<script src="index.js"></script>
+<script>
+// Filled in by tools/build_web.sh: file, bytes to download, bytes unpacked.
+const FILES = {"desktop": {"file": "game-desktop-5bc8e1fac1.bin", "zipped": 41366102, "size": 226633592}, "phone": {"file": "game-phone-4509b3f2ea.bin", "zipped": 22368934, "size": 71017640}, "engine": {"file": "engine-14ea70a91d.bin", "zipped": 9256779, "size": 38057390}};
+const $ = id => document.getElementById(id), say = t => $('say').textContent = t;
+const touch = matchMedia('(pointer:coarse)').matches;
+
+function pickPack() {      // phones and computers read different kinds of compressed pictures
+	const forced = new URLSearchParams(location.search).get('pack'); if (forced in FILES) return forced;
+	const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) throw Error('This browser cannot show the park. Please try a current Chrome, Edge, Firefox or Safari.');
+	const etc = gl.getExtension('WEBGL_compressed_texture_etc'), s3tc = gl.getExtension('WEBGL_compressed_texture_s3tc'); gl.getExtension('WEBGL_lose_context')?.loseContext();
+	return etc && (touch || !s3tc) ? 'phone' : 'desktop';
+}
+const got = {}; let total = 1;
+function tick(name, n) { got[name] = n; $('bar').value = Object.values(got).reduce((a, b) => a + b, 0) / total; }
+
+// Big files are kept by the browser under a name that changes with every version, so they are downloaded once.
+async function fetchKept(f) {
+	let shelf = null; try { shelf = await caches.open('mosswood-park'); } catch (e) {}
+	const kept = shelf && await shelf.match(f.file); if (kept) { const b = await kept.blob(); if (b.size === f.zipped) { tick(f.file, f.zipped); return b; } }
+	const r = await fetch(f.file); if (!r.ok) throw Error('The park could not be downloaded. Please check the connection and reload.');
+	const rd = r.body.getReader(), parts = []; let n = 0;
+	for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; tick(f.file, n); }
+	const b = new Blob(parts); if (b.size !== f.zipped) throw Error('The download was cut short. Please reload.');
+	if (shelf) try { const names = Object.values(FILES).map(x => x.file); for (const q of await shelf.keys()) if (!names.some(m => q.url.endsWith(m))) await shelf.delete(q); await shelf.put(f.file, new Response(b)); } catch (e) {}
+	return b;
+}
+const open_ = b => b.stream().pipeThrough(new DecompressionStream('gzip'));
+async function unpack(f) {
+	const out = new Uint8Array(f.size), rd = open_(await fetchKept(f)).getReader(); let n = 0;
+	for (;;) { const { done, value } = await rd.read(); if (done) break; out.set(value, n); n += value.length; }
+	if (n !== f.size) throw Error('The download was damaged. Please reload.'); return out;
+}
+// The engine asks for index.wasm; hand it the compressed copy.
+const plain = window.fetch;
+window.fetch = (u, ...o) => String(u).endsWith('index.wasm') ? fetchKept(FILES.engine).then(b => new Response(open_(b), { headers: { 'content-type': 'application/wasm' } })) : plain(u, ...o);
+
+(async () => {
+	if (!('DecompressionStream' in window) || !window.WebAssembly) throw Error('This browser is too old for the park. Please update it.');
+	const pack = FILES[pickPack()]; total = pack.zipped + FILES.engine.zipped;
+	say(`Opening the gates. The first visit loads ${Math.round(total / 1e6)} MB.`);
+	const engine = new Engine({ executable: 'index', canvas: $('canvas'), canvasResizePolicy: 2, focusCanvas: true, args: ['--main-pack', 'game.pck'], fileSizes: { 'index.wasm': FILES.engine.size } });
+	const [bytes] = await Promise.all([unpack(pack), engine.init('index')]); engine.copyToFS('game.pck', bytes);
+	navigator.storage?.persist?.();       // asks the browser to keep the saved parks
+	if (touch) { $('load').hidden = true; $('play').hidden = false; await new Promise(go => $('play').onclick = go);
+		try { await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) {}
+		$('play').hidden = true; $('load').hidden = false; }
+	say('Waking the animals'); await new Promise(r => setTimeout(r, 30));
+	await engine.start(); $('start').remove();
+})().catch(e => { console.error(e); $('bar').hidden = true; $('load').hidden = false; say(e.message || 'Something went wrong. Please reload.'); });
+</script></body></html>
